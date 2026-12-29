@@ -5,7 +5,8 @@
     python setup_engines.py --dir C:/3DStudio --parts 3d,video
 
 Every file comes from its official page (a GitHub release or a Hugging Face model
-page) and is checked against the size and SHA-256 that page publishes. A download
+page) at one fixed version. The model files are checked against the sizes and SHA-256
+sums written down in this script, so a file replaced on its page is refused. A download
 that breaks off carries on from where it stopped the next time. Progress is written
 to <dir>/setup-status.json, which Just Add Z reads to show it.
 """
@@ -67,6 +68,72 @@ PARTS = {
     },
 }
 
+# Every Hugging Face page at one fixed version (read 2026-12-29; none had changed its files since this studio was tested).
+# The sizes and SHA-256 sums stand here and are not asked from the page, so a file that is swapped there later is refused.
+# To take a newer version: change the commit and the sums together, after looking at what changed.
+HF_COMMITS = {
+    "Comfy-Org/Pixal3D": "18e1dedea2294d98e81a74897e6e760fb268ac07",
+    "Comfy-Org/TRELLIS.2": "430a9d09b2416687018c8fe8edced2ad4858a439",
+    "Comfy-Org/MoGe": "1484985258ba7ef45c314144fcf0e90924ffbf44",
+    "Comfy-Org/BiRefNet": "884af709e9b795d89dafbf97f29c8d6a2386f5c6",
+    "Comfy-Org/Flux-2-Klein-4B": "5b3abca5c0dc1ecd4eaf3340868d09063fc1c965",
+    "Comfy-Org/Wan-2.2": "5df3a4a3ed0628002308022198249dbbbd045d09",
+    "VAST-AI/SkinTokens": "79736cad0fd84de384d5eede659b4ebd24effe33",
+    "Qwen/Qwen3-0.6B": "c1899de289a04d12100db370d81485cdf75e47ca",
+    "nvidia/Kimodo-SOMA-RP-v1.2": "0e3c89024d896064b6851201373f7834784a386b",
+    "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp": "31474e395ada192e8ed1586db6be79fb3b70c9c0",
+    "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp-supervised": "baa8ebf04a1c2500e61288e7dad65e8ae42601a7",
+    "meta-llama/Meta-Llama-3-8B-Instruct": "8afb486c1db24fe5011ec46dfbe5b5dccdb575c2",
+}
+HF_FILES = {
+    "Comfy-Org/Pixal3D": {
+        "diffusion_models/pixal3d_int8_convrot.safetensors":
+            (5584555824, "4621eac3b715484f79303c7152af641fe0b2b14f4d0e3d394fd6922d00f955ec"),
+        "diffusion_models/pixal3d_multiview_int8_convrot.safetensors":
+            (5584555824, "6b1eb3328930d921d3b57508d9c46cceec1c174dcedeebc14f176ab67d49f477"),
+        "vae/trellis_2_shape_vae_bf16.safetensors":
+            (1095844024, "de0cb4949a76c59ee5c091a995a69bcc8c51d5aeda939f0c641a50d2a72341f4"),
+        "vae/trellis_2_texture_vae_bf16.safetensors":
+            (948461364, "714e5ebf094a610e12a8e3b5175c18a62f37f6ea4218acb6073644456b73ab0e"),
+        "clip_vision/dino_v3_L_naf_fp32.safetensors":
+            (1215214176, "4ad2ec4e0879a5b5b04cd97325cc37da954a7b6edca5170b86510f17f2b2290f"),
+    },
+    "Comfy-Org/TRELLIS.2": {
+        "diffusion_models/trellis_2_int8_convrot.safetensors":
+            (5253048192, "d01952ad137213f6a868f86b6b877026276f84af5eec23069217475a0bad3a31"),
+    },
+    "Comfy-Org/MoGe": {
+        "geometry_estimation/moge_2_vitl_normal_fp16.safetensors":
+            (661859924, "cb1a692d03235671e959e81360d7b4d9f44aefadb1f852d6ca6aa17799d5e31f"),
+    },
+    "Comfy-Org/BiRefNet": {
+        "background_removal/birefnet.safetensors":
+            (444473596, "9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154"),
+    },
+    "Comfy-Org/Flux-2-Klein-4B": {
+        "split_files/diffusion_models/flux-2-klein-4b.safetensors":
+            (7751105712, "ec3d4e733a771f61c052fb4856c48b336c55eaf2c65487c2a1faeb9bbda7a343"),
+        "split_files/text_encoders/qwen_3_4b.safetensors":
+            (8044982048, "6c671498573ac2f7a5501502ccce8d2b08ea6ca2f661c458e708f36b36edfc5a"),
+        "split_files/vae/flux2-vae.safetensors":
+            (336211292, "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3"),
+    },
+    "Comfy-Org/Wan-2.2": {
+        "split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors":
+            (9999658848, "456f901338bd9eadbded3828b819109a9b68e8a525ca5cf8d0049a69fcfeca1e"),
+        "split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors":
+            (6735906897, "c3355d30191f1f066b26d93fba017ae9809dce6c627dda5f6a66eaa651204f68"),
+        "split_files/vae/wan2.2_vae.safetensors":
+            (1409400960, "e40321bd36b9709991dae2530eb4ac303dd168276980d3e9bc4b6e2b75fed156"),
+    },
+    "VAST-AI/SkinTokens": {
+        "experiments/skin_vae_2_10_32768/last.ckpt":
+            (487311745, "4843f49e58afff88345806b94ca82e6cc9d8def6e7432e2853c677b154de0ed4"),
+        "experiments/articulation_xl_quantization_256_token_4/grpo_1400.ckpt":
+            (1131603979, "f4e4706a11cfb520cdde65156a0358545e4fbf8f36237aca01ea5e79d5cb5692"),
+    },
+}
+
 # ---------------------------------------------------------------- status file
 _lock = threading.Lock()
 status = {"state": "starting", "parts": [], "files": {}, "error": None, "updated": 0}
@@ -100,13 +167,19 @@ def get_json(url):
 
 
 def hf_files(repo):
-    """{path: (size, sha256)} for every file of a Hugging Face model page."""
-    j = get_json(f"https://huggingface.co/api/models/{repo}?blobs=true")
+    """{path: (size, sha256)} for every file of a Hugging Face model page, at its fixed version (for the sizes shown)."""
+    j = get_json(f"https://huggingface.co/api/models/{repo}/revision/{HF_COMMITS[repo]}?blobs=true")
     out = {}
     for s in j.get("siblings", []):
         lfs = s.get("lfs") or {}
         out[s["rfilename"]] = (lfs.get("size") or s.get("size"), lfs.get("sha256"))
     return out
+
+
+def hf_pinned(repo, path):
+    """(url, size, sha256) of one file at the version written down above."""
+    size, sha = HF_FILES[repo][path]
+    return f"https://huggingface.co/{repo}/resolve/{HF_COMMITS[repo]}/{path}", size, sha
 
 
 def file_sha256(path):
@@ -353,13 +426,13 @@ def setup_rig(root):
     run([uv, "pip", "install", "--python", py, "-r", os.path.join(st, "requirements.txt"), "scipy",
          "diffusers>=0.35,<0.36", "transformers>=4.57,<4.58"], env=env)
 
-    page = hf_files("VAST-AI/SkinTokens")
+    # These .ckpt files are opened in a way that would run code hidden in them, so only the known ones get in.
     for path in SKINTOKENS_WEIGHTS:
-        size, sha = page[path]
-        fetch(os.path.basename(os.path.dirname(path)), f"https://huggingface.co/VAST-AI/SkinTokens/resolve/main/{path}",
-              os.path.join(st, *path.split("/")), size, sha)
+        url, size, sha = hf_pinned("VAST-AI/SkinTokens", path)
+        fetch(os.path.basename(os.path.dirname(path)), url, os.path.join(st, *path.split("/")), size, sha)
     # Only the Qwen3-0.6B settings files (no weights): the rig model brings its own.
     run([py, "-c", "from huggingface_hub import snapshot_download; snapshot_download(repo_id='Qwen/Qwen3-0.6B', "
+         f"revision='{HF_COMMITS['Qwen/Qwen3-0.6B']}', "
          "local_dir='models/Qwen3-0.6B', ignore_patterns=['*.bin', '*.safetensors'])"], cwd=st, env=env)
     set_file(name, state="done")
 
@@ -374,14 +447,19 @@ LLAMA_FILES = ["*.json", "model-*.safetensors"]  # what transformers loads; the 
 LLAMA_PAGE = "https://huggingface.co/meta-llama/Meta-Llama-3-8B-Instruct"
 # Runs in Kimodo's Python. Llama 3 is gated: it needs the person's own Hugging Face sign-in (hf auth login), which
 # huggingface_hub reads by itself; this never prints or passes the token. Exit 4: not signed in; 3: no access yet.
-HF_FETCH = """import sys
+HF_FETCH = """import os, sys
 from huggingface_hub import get_token, snapshot_download
 from huggingface_hub.errors import RepositoryNotFoundError
-repo, gated, patterns = sys.argv[1], sys.argv[2] == "gated", sys.argv[3:] or None
+repo, commit, gated, patterns = sys.argv[1], sys.argv[2], sys.argv[3] == "gated", sys.argv[4:] or None
 if gated and not get_token():
     print("Not signed in to Hugging Face."); sys.exit(4)
 try:
-    snapshot_download(repo_id=repo, allow_patterns=patterns, token=None if gated else False)
+    snap = snapshot_download(repo_id=repo, revision=commit, allow_patterns=patterns, token=None if gated else False)
+    # Kimodo asks the download cache for "main" (offline): that is this version here.
+    refs = os.path.join(os.path.dirname(os.path.dirname(snap)), "refs")
+    os.makedirs(refs, exist_ok=True)
+    with open(os.path.join(refs, "main"), "w") as f:
+        f.write(commit)
 except RepositoryNotFoundError as e:  # also a gated page the account has no access to
     print(e); sys.exit(3)
 """
@@ -410,7 +488,7 @@ def fetch_hf(py, env, root, repo, label, gated=False, patterns=()):
 
     threading.Thread(target=watch, daemon=True).start()
     try:
-        r = subprocess.run([py, "-c", HF_FETCH, repo, "gated" if gated else "open", *patterns], env=env)
+        r = subprocess.run([py, "-c", HF_FETCH, repo, HF_COMMITS[repo], "gated" if gated else "open", *patterns], env=env)
     finally:
         stop.set()
     if r.returncode == 0:
@@ -450,7 +528,7 @@ def listing():
     for key, p in PARTS.items():
         total = 0
         for repo, path, _ in p["files"]:
-            total += hf_files(repo).get(path, (0, None))[0] or 0
+            total += HF_FILES[repo][path][0]
         print(f"{key:9} {total / 1e9:6.2f} GB  {p['licence']:28} {p['title']}")
     print(f"{'comfyui':9} about 2.1 GB  GPL-3.0                      ComfyUI {COMFY_TAG}, the program that runs the models")
     print(f"{'rig':9} about 8.7 GB  MIT                          Auto-rig: SkinTokens 1.6 GB plus its Python packages (about 7 GB)")
@@ -496,17 +574,12 @@ def main():
         cj = comfy_job(root) if need_comfy else None
         if cj:
             jobs.append(cj)
-        pages = {}
         for p in parts:
             for repo, path, folder in PARTS[p]["files"]:
-                if repo not in pages:
-                    pages[repo] = hf_files(repo)
-                size, sha = pages[repo].get(path, (None, None))
-                if size is None:
-                    raise RuntimeError(f"{repo}/{path} is no longer on its page.")
+                url, size, sha = hf_pinned(repo, path)
                 name = os.path.basename(path)
                 dest = os.path.join(root, "models", folder, name)
-                jobs.append((name, f"https://huggingface.co/{repo}/resolve/main/{path}", dest, size, sha))
+                jobs.append((name, url, dest, size, sha))
         for name, _, _, size, _ in jobs:
             set_file(name, state="waiting", done=0, total=size)
         total = sum(j[3] or 0 for j in jobs)
