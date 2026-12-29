@@ -230,7 +230,7 @@ export function createFx({ viewer, toast, render, saveBlob, upload }) {
     const pngBase = png.name.replace(/\.png$/i, '');
     const meta = sheetJson(pngBase, sheet, L.image ? { source: L.image.name } : { preset: L.preset, params: L.params, seed: L.seed, color: L.color, ramp: L.ramp, gain: L.gain });
     const json = await saveBlob(new Blob([JSON.stringify(meta, null, 1)], { type: 'application/json' }), pngBase + '.json', 'fx');
-    const out = { png: png.path, json: json.path, name: png.name, size: png.size, grid: `${sheet.cols}x${sheet.rows}`, frames: sheet.frames, cell: Math.floor(sheet.canvas.width / sheet.cols) };
+    const out = { png: png.path, json: json.path, jsonName: json.name, name: png.name, size: png.size, grid: `${sheet.cols}x${sheet.rows}`, frames: sheet.frames, cell: Math.floor(sheet.canvas.width / sheet.cols) };
     if (s.alpha) out.alpha = (await saveCanvas(unmult(sheet.canvas), pngBase + '-alpha.png')).path;
     s.saved = [out, ...s.saved].slice(0, 6);
     return out;
@@ -241,13 +241,13 @@ export function createFx({ viewer, toast, render, saveBlob, upload }) {
     for (const L of s.layers) {
       const saved = await saveLayer(L, `${name}-${stemOf(L.name).toLowerCase().replace(/\s+/g, '-')}-${(sheets.get(L.id) || {}).cols || 4}x${(sheets.get(L.id) || {}).rows || 4}`);
       const { id, image, hidden, ...rest } = L;
-      layers.push({ ...rest, sheet: saved.name, json: saved.json.split(/[\\/]/).pop() });
+      layers.push({ ...rest, sheet: saved.name, json: saved.jsonName });
     }
     // Timed to an animation: the layers' start times are seconds into that animation.
     const timing = s.repeat < 0 ? { repeat: 'animation', animation: viewer.current ? viewer.current.clip.name : null } : { repeat: s.repeat };
     const doc = { name, version: 1, ...timing, made: new Date().toISOString(), layers };
     const json = await saveBlob(new Blob([JSON.stringify(doc, null, 1)], { type: 'application/json' }), `${name}.skill.json`, 'fx');
-    return { skill: json.path, layers: layers.map(l => l.sheet) };
+    return { skill: json.path, name: json.name, layers: layers.map(l => l.sheet) };
   }
 
   // ---------- play ----------
@@ -361,7 +361,7 @@ export function createFx({ viewer, toast, render, saveBlob, upload }) {
       case 'fxAlpha': s.alpha = !s.alpha; break;
       case 'fxName': s.name = stemOf(a.value).slice(0, 40); break;
       case 'fxSave': { const r = await saveLayer(L); toast(`Saved ${r.name} (${r.grid}, ${r.frames} frames)`, { action: { label: 'Show in folder', act: { type: 'reveal', path: r.png } } }); return r; }
-      case 'fxSaveSkill': { const r = await saveSkill(); toast(`Saved the skill: ${r.layers.length} picture${r.layers.length > 1 ? 's' : ''} and ${r.skill.split(/[\\/]/).pop()}`, { action: { label: 'Show in folder', act: { type: 'reveal', path: r.skill } } }); return r; }
+      case 'fxSaveSkill': { const r = await saveSkill(); toast(`Saved the skill: ${r.layers.length} picture${r.layers.length > 1 ? 's' : ''} and ${r.name}`, { action: { label: 'Show in folder', act: { type: 'reveal', path: r.skill } } }); return r; }
       case 'fxCheck': { const sheet = L && sheets.get(L.id); if (!sheet) throw new Error('No picture to check.'); s.check = summarize(checkSheet(sheet.canvas, sheet.cols, sheet.rows, { centred: !drawn(L) })); return s.check; }
       case 'fxFix': {
         const sheet = L && sheets.get(L.id);

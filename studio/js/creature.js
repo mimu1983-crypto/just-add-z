@@ -35,7 +35,7 @@ export const creatureMotion = kind => MOTION_ALIASES[kind] || kind;
 const saveLocal = bones => bones.map(b => [b, b.position.clone(), b.quaternion.clone(), b.scale.clone()]);
 const restoreLocal = saved => { for (const [b, p, q, s] of saved) { b.position.copy(p); b.quaternion.copy(q); b.scale.copy(s); } };
 const isAbove = (a, b) => { for (let p = b.parent; p; p = p.parent) if (p === a) return true; return false; };
-const skinnedMeshes = model => { const out = []; model.traverse(o => { if (o.isSkinnedMesh) out.push(o); }); return out; };
+const skinnedMeshes = model => { const out = []; model.traverse(o => { if (o.isSkinnedMesh && !o.userData.isOutline) out.push(o); }); return out; };
 
 // Each vertex's main bone (the one with the most weight, at least half).
 function mainBone(si, sw, i) {

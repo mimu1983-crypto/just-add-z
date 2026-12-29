@@ -112,11 +112,13 @@ export class FxView {
       this.saved = { bg: v.scene.background, grid: v.grid.visible, ground: v.ground.visible, model: v.model ? v.model.visible : true, skel: v.skel ? v.skel.visible : false };
       v.scene.background = new THREE.Color(0x000000);
       v.grid.visible = false; v.ground.visible = false;
+      v.modelHidden = true; // an export made meanwhile shows the model for a moment, then looks here
       if (v.model) v.model.visible = false;
       if (v.skel) v.skel.visible = false;
     } else if (!this.solo && was && this.saved) {
       v.scene.background = this.saved.bg;
       v.grid.visible = this.saved.grid; v.ground.visible = this.saved.ground;
+      v.modelHidden = false;
       if (v.model) v.model.visible = true;
       if (v.skel) v.skel.visible = this.saved.skel;
       this.saved = null;

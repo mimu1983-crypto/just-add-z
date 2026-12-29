@@ -855,6 +855,16 @@ export async function videoFrames(url, { count = 16, start = 0, end = null } = {
     v.onloadeddata = res;
     v.onerror = () => rej(new Error('This video cannot be read here. Use an MP4 or WebM, or export the shot as PNG frames.'));
   });
+  // A video recorded in a browser does not say how long it is (duration: Infinity) until its end was looked up.
+  if (!Number.isFinite(v.duration)) {
+    await new Promise(res => {
+      const done = () => { if (Number.isFinite(v.duration)) { clearTimeout(t); v.ondurationchange = v.ontimeupdate = null; res(); } };
+      const t = setTimeout(() => { v.ondurationchange = v.ontimeupdate = null; res(); }, 10000);
+      v.ondurationchange = v.ontimeupdate = done;
+      v.currentTime = 1e10;
+    });
+    if (!Number.isFinite(v.duration)) throw new Error('This video does not say how long it is. Convert it to MP4, or export the shot as PNG frames.');
+  }
   const dur = v.duration || 0;
   const a = Math.max(0, Math.min(start || 0, dur));
   const b = end == null ? dur : Math.max(a, Math.min(end, dur));

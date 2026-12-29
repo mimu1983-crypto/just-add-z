@@ -12,7 +12,7 @@ export function openLink(sendCh, recvCh, onMessage) {
   (async () => {
     for (;;) {
       try {
-        const r = await fetch(`/api/relay?ch=${encodeURIComponent(recvCh)}&since=${since}`, { cache: 'no-store' });
+        const r = await fetch(`/api/relay?ch=${encodeURIComponent(recvCh)}&since=${since}`, { cache: 'no-store', headers: { 'X-Studio': '1' } });
         if (!r.ok) throw new Error('relay ' + r.status);
         const j = await r.json();
         const first = since < 0;

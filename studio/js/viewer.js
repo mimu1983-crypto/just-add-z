@@ -495,8 +495,14 @@ export class Viewer extends EventTarget {
     });
     root.updateMatrixWorld(true);
     let b = new THREE.Box3().setFromObject(root, true);
-    const h = b.getSize(new THREE.Vector3()).y;
-    if (h > 0 && (h < 0.3 || h > 10)) { root.scale.multiplyScalar(1.8 / h); root.updateMatrixWorld(true); b = new THREE.Box3().setFromObject(root, true); }
+    const size = b.getSize(new THREE.Vector3()), h = size.y, most = Math.max(size.x, size.y, size.z);
+    // Files in other units come in far too small or too tall. Small is judged by the longest side: a sword
+    // or a rug lying down is low, but not tiny.
+    const k = h > 10 ? 1.8 / h : most > 0 && most < 0.3 ? 1.8 / (h >= most / 2 ? h : most) : 1;
+    if (k !== 1) {
+      if (k > 1) this.toast(`${name} was very small (${+(most * 100).toPrecision(2)} cm), so it was enlarged ${+k.toPrecision(2)} times.`);
+      root.scale.multiplyScalar(k); root.updateMatrixWorld(true); b = new THREE.Box3().setFromObject(root, true);
+    }
     const c = b.getCenter(new THREE.Vector3());
     root.position.x -= c.x; root.position.z -= c.z; root.position.y -= b.min.y;
     this.scene.add(root);
@@ -557,6 +563,7 @@ export class Viewer extends EventTarget {
     if (fix) {
       const redraw = () => {
         this._creature = null;
+        if (this.selected) { this.removeOutline(); this.addOutline(this.selected); } // the outline follows the new bones
         if (this.skel) { this.scene.remove(this.skel); this.skel = new THREE.SkeletonHelper(this.model); this.skel.visible = this.settings.bones; this.scene.add(this.skel); }
       };
       redraw();
@@ -1308,6 +1315,8 @@ export class Viewer extends EventTarget {
     const shading = this.settings.shading;
     if (shading !== 'material') this.applyShading('material');
     this.paused = true;
+    const model = this.model, shown = model.visible;
+    model.visible = true; // hidden while an effect is shown alone, and the exporters leave hidden things out
     const bones = bonesOf(this.model);
     applyRest(bones);
     this.model.updateMatrixWorld(true);
@@ -1345,6 +1354,7 @@ export class Viewer extends EventTarget {
       for (const [b, u] of notes) b.userData = u;
       for (const [o, m] of swapped) o.material = m;
       if (shading !== 'material') this.applyShading(shading);
+      if (!shown && this.modelHidden) model.visible = false; // still showing the effect alone
       this.paused = false;
       if (this.mixer) this.mixer.update(0);
       if (sel) this.addOutline(sel);
