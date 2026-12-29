@@ -65,7 +65,7 @@ export class Pipeline {
     this.ctx = ctx;
     this.state = null;
     this.stopping = false;
-    this.tripo = null; // { model, rig, rigType, modelName } for the model on screen
+    this.tripo = null; // { model, rig, rigType, modelName, rev } for the model on screen (rev: viewer.rev when Tripo's model was loaded)
   }
   get running() { return !!(this.state && this.state.running); }
   view() { return this.state ? JSON.parse(JSON.stringify(this.state)) : null; }
@@ -132,6 +132,8 @@ export class Pipeline {
 
   async one(job, steps) {
     const ctx = this.ctx, engine = this.state.engine, rigEngine = this.state.rigEngine, src = job.src;
+    // "Stop after this step" ends a free job on this PC at once. A Tripo task is paid for the moment it
+    // starts and cannot be taken back, so that one is waited for and its result kept.
     const stopped = () => this.stopping;
     const credits = j => { if (j && j.credits) { this.state.cost = Math.round((this.state.cost + j.credits / 100) * 100) / 100; } };
     if (!job.current) ctx.showImages(src);
@@ -151,10 +153,10 @@ export class Pipeline {
         ? { name: job.name, views: Object.fromEntries(Object.entries(src.views).map(([k, v]) => [k, v.local])) }
         : { name: job.name, images: [src.images[0].local] };
       if (local) Object.assign(args, { engine }, DETAIL[this.state.detail]);
-      const r = await runJob('generate', args, j => this.set(job, 'model', 'run', j.progress || 0, j.step || ''), stopped);
+      const r = await runJob('generate', args, j => this.set(job, 'model', 'run', j.progress || 0, j.step || ''), local ? stopped : null);
       credits(r);
       await ctx.load('/inbox/' + encodeURIComponent(r.result.file), job.name, 'model');
-      this.tripo = local ? null : { model: r.result.task_id, rig: null, rigType: null, modelName: ctx.viewer.modelName };
+      this.tripo = local ? null : { model: r.result.task_id, rig: null, rigType: null, modelName: ctx.viewer.modelName, rev: ctx.viewer.rev };
       const st = ctx.viewer.stats();
       this.set(job, 'model', 'done', 100, (st ? `${st.tris.toLocaleString('en-US')} triangles` : 'Done') + (local ? ` · ${secs(t0)}, free` : ''));
     }
@@ -176,12 +178,13 @@ export class Pipeline {
       } else if (rigEngine === 'tripo') {
         this.set(job, 'rig', 'run', 1, 'Starting…');
         let args;
-        if (this.tripo && this.tripo.model && this.tripo.modelName === ctx.viewer.modelName) args = { name: job.name, task_id: this.tripo.model };
+        // Tripo's own copy only stands for the model on screen while nothing was changed on it here.
+        if (this.tripo && this.tripo.model && this.tripo.modelName === ctx.viewer.modelName && this.tripo.rev === ctx.viewer.rev) args = { name: job.name, task_id: this.tripo.model };
         else { const saved = await ctx.exportModel('glb', false); args = { name: job.name, path: saved.path }; }
-        const r = await runJob('rig', args, j => this.set(job, 'rig', 'run', j.progress || 0, j.step || ''), stopped);
+        const r = await runJob('rig', args, j => this.set(job, 'rig', 'run', j.progress || 0, j.step || ''));
         credits(r);
         await ctx.load('/inbox/' + encodeURIComponent(r.result.file), job.name, 'model');
-        this.tripo = { ...(this.tripo || {}), rig: r.result.task_id, rigType: r.result.rig_type, modelName: ctx.viewer.modelName };
+        this.tripo = { ...(this.tripo || {}), rig: r.result.task_id, rigType: r.result.rig_type, modelName: ctx.viewer.modelName, rev: null };
         const after = ctx.viewer.stats();
         this.set(job, 'rig', 'done', 100, `${after ? after.bones : '?'} bones (${r.result.rig_type})`);
       } else {
@@ -201,7 +204,7 @@ export class Pipeline {
       if (rigEngine === 'tripo' && tripoRig) {
         this.set(job, 'animate', 'run', 1, 'Starting…');
         const r = await runJob('animate', { name: job.name, rig_task_id: this.tripo.rig, rig_type: this.tripo.rigType, animations: names, in_place: true },
-          j => this.set(job, 'animate', 'run', j.progress || 0, j.step || ''), stopped);
+          j => this.set(job, 'animate', 'run', j.progress || 0, j.step || ''));
         credits(r);
         let added = 0;
         for (const f of r.result.files) {

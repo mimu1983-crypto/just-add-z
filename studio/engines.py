@@ -12,6 +12,7 @@ live in local.py; jobs for them go through the same list, view and cancel.
 
 Python standard library only. STUDIO_TRIPO_BASE points it at a test server.
 """
+import http.client
 import json
 import os
 import re
@@ -49,6 +50,10 @@ class EngineError(Exception):
     pass
 
 
+class Trouble(EngineError):
+    """A problem that may pass by itself: the connection, or Tripo being busy."""
+
+
 # ---------------------------------------------------------------- settings
 def load_settings():
     try:
@@ -61,9 +66,26 @@ def load_settings():
 
 def save_settings(d):
     tmp = SETTINGS + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    try:
+        os.remove(tmp)  # a leftover file would keep its old permissions
+    except OSError:
+        pass
+    # The file can hold the person's API key: only their own account may read it (Windows keeps the folder's rules).
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
         json.dump(d, f, indent=1)
     os.replace(tmp, SETTINGS)
+
+
+def _tighten_settings():
+    """A settings file saved by an earlier version could be read by other accounts on this computer."""
+    try:
+        if os.name != "nt" and os.stat(SETTINGS).st_mode & 0o077:
+            os.chmod(SETTINGS, 0o600)
+    except OSError:
+        pass
+
+
+_tighten_settings()
 
 
 def tripo_key():
@@ -124,9 +146,11 @@ def _call(method, path, body=None, raw=None, ctype=None, timeout=90):
             msg = "there is not enough credit. Top up at developers.tripo3d.ai."
         elif e.code == 429:
             msg = "too many requests right now (429). Wait a minute and try again."
-        raise EngineError(f"Tripo: {msg}")
+        raise (Trouble if e.code == 429 or e.code >= 500 else EngineError)(f"Tripo: {msg}")
     except urllib.error.URLError as e:
-        raise EngineError(f"Could not reach Tripo ({e.reason}). Check the internet connection.")
+        raise Trouble(f"Could not reach Tripo ({e.reason}). Check the internet connection.")
+    except (OSError, http.client.HTTPException, ValueError) as e:  # cut off while the answer was coming in
+        raise Trouble(f"The answer from Tripo did not arrive ({type(e).__name__}). Check the internet connection.")
     if not isinstance(j, dict):
         raise EngineError("Tripo sent an answer Just Add Z does not understand.")
     if j.get("code", 0) != 0:
@@ -169,12 +193,25 @@ def _set(job, **kw):
         job.update(kw)
 
 
-def _wait(job, tid, step, lo, hi, limit=1500):
+def _wait(job, tid, step, lo, hi, limit=1500, patience=300):
+    """Waits for a Tripo task. It is paid for and runs on at Tripo whatever happens here, so trouble with the
+    connection is waited out (up to `patience` seconds in a row) instead of giving the task up."""
     start = time.time()
+    trouble = None  # since when Tripo cannot be reached
+    _set(job, task_id=tid)
     while True:
         if job.get("cancel"):
             raise EngineError("Stopped.")
-        d = _call("GET", "/tasks/" + urllib.parse.quote(tid))
+        try:
+            d = _call("GET", "/tasks/" + urllib.parse.quote(tid))
+        except Trouble as e:
+            trouble = trouble or time.time()
+            if time.time() - trouble > patience:
+                raise EngineError(f"{e} The task may still finish at Tripo: look for {tid} in your Tripo account before paying again.")
+            _set(job, step=f"{step} (no connection to Tripo, trying again)")
+            time.sleep(5)
+            continue
+        trouble = None
         st = d.get("status")
         prog = max(0, min(100, int(d.get("progress") or 0)))
         _set(job, step=step, progress=round(lo + (hi - lo) * prog / 100))
@@ -186,7 +223,7 @@ def _wait(job, tid, step, lo, hi, limit=1500):
             why = d.get("error_message")
             raise EngineError(f"Tripo: {step.lower()} {st}" + (f": {why}" if why else "."))
         if time.time() - start > limit:
-            raise EngineError("Tripo took longer than 25 minutes. Try again later.")
+            raise EngineError(f"Tripo took longer than 25 minutes. Look for task {tid} in your Tripo account before paying again.")
         time.sleep(2.5)
 
 
@@ -204,9 +241,24 @@ def _download(url, folder, stem):
         path = os.path.join(folder, f"{stem} ({n}){ext}")
         n += 1
     req = urllib.request.Request(url, headers={"User-Agent": "3DStudio"})
-    with urllib.request.urlopen(req, timeout=300) as r, open(path, "wb") as f:
-        shutil.copyfileobj(r, f)
-    return path
+    part = path + ".part"
+    for attempt in range(1, 5):  # the model is paid for: do not lose it to one bad moment
+        try:
+            with urllib.request.urlopen(req, timeout=300) as r, open(part, "wb") as f:
+                shutil.copyfileobj(r, f)
+                size = r.headers.get("Content-Length")
+            if size and os.path.getsize(part) != int(size):
+                raise OSError("the download was cut off")
+            os.replace(part, path)
+            return path
+        except (OSError, http.client.HTTPException) as e:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+            if attempt == 4:
+                raise EngineError(f"Could not download the finished model ({e}). It is still in your Tripo account.")
+            time.sleep(3 * attempt)
 
 
 def balance():

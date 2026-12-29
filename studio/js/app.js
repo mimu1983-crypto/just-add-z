@@ -211,8 +211,8 @@ function studioMain() {
     if (was === 'fx' && t !== 'fx') fxc.leave();
   }
   const pipe = new Pipeline({
-    viewer, showImages: job => showImages(job), load: (url, name, as) => loadFromUrl(url, name, as),
-    exportModel: (fmt, anims, opts) => doExport(fmt, anims, opts || { copy: false, work: true }), engine: () => ui.engine, rigEngine: () => ui.rigEngine, render: () => render(),
+    viewer, showImages: job => showImages(job), load: async (url, name, as) => { await whenFree(); return loadFromUrl(url, name, as); },
+    exportModel: async (fmt, anims, opts) => { await whenFree(); return doExport(fmt, anims, opts || { copy: false, work: true }); }, engine: () => ui.engine, rigEngine: () => ui.rigEngine, render: () => render(),
     toast: (t, o) => toast(t, o), copyOut: (path, dir) => copyOut(path, dir), done: () => { setTab('model'); },
     suggest: names => { suggestions = names.map(n => ({ label: titled(n), query: n })); suggestNote = 'From the automatic pipeline: pick these on Mixamo.'; setTab('animate'); },
   });
@@ -349,6 +349,11 @@ function studioMain() {
     try { return await fn(); }
     finally { busy = null; $('busy').style.display = 'none'; render(); }
   }
+  // For work that goes on by itself (the pipeline, a motion being made): it waits for a screenshot or an export
+  // that is under way instead of failing on it. A click still gets the "Still busy" answer at once.
+  async function whenFree(limit = 300000) {
+    for (const t0 = Date.now(); busy && Date.now() - t0 < limit;) await sleep(100);
+  }
   const setBusyLabel = label => { busy = label; $('busyLbl').textContent = label; render(); };
 
   // ---------- files ----------
@@ -384,6 +389,13 @@ function studioMain() {
     for (const k of SLOT_ORDER) if (n.includes(k)) return k;
     return SLOT_ORDER.find(k => !images[k]) || 'front';
   }
+  // A picture for one named box: shows the boxes it is in, so that Generate uses it.
+  function placeImage(slot, img) {
+    if (slot !== 'one' && !SLOT_ORDER.includes(slot)) throw new Error('Slots: one, front, left, back, right');
+    const source = slot === 'one' ? 'one' : 'four';
+    if (ui.source !== source) { ui.source = source; saveUi(); }
+    setImage(slot, img);
+  }
   function setImage(slot, img) {
     images = { ...images, [slot]: img };
     setTab('model');
@@ -394,7 +406,11 @@ function studioMain() {
     try {
       const up = await upload(file);
       if (images[slot] && images[slot].name === file.name) setImage(slot, { url: up.url, name: file.name, path: up.path });
-    } catch { /* keep the local preview */ }
+    } catch (e) { // keep the local preview, but say that the engines cannot use it
+      const why = e.message || String(e);
+      if (images[slot] && images[slot].name === file.name) setImage(slot, { ...images[slot], error: why });
+      toast(`${file.name} was not uploaded: ${why}`, { kind: 'err' });
+    }
   }
 
   async function handleFiles(list, kind = 'auto', slot = 'auto') {
@@ -583,7 +599,7 @@ function studioMain() {
     render();
     try {
       const r = await runJob('picture', { engine: 'flux', prompt, kind: 'character' }, j => { picJob = { step: j.step || '', progress: j.progress || 0 }; render(); });
-      setImage(into, { url: '/inbox/' + encodeURIComponent(r.result.file), name: r.result.file, path: r.result.path });
+      placeImage(into, { url: '/inbox/' + encodeURIComponent(r.result.file), name: r.result.file, path: r.result.path });
       toast('Made a picture on this PC. Not quite right? Change the words and make another.');
       return { slot: into, path: r.result.path };
     } finally { picJob = null; render(); }
@@ -617,19 +633,22 @@ function studioMain() {
     saveUi();
     render();
   }
+  const notUploaded = (which, img) => new Error(img.error
+    ? `${which} was not uploaded (${img.error}). Add it again.`
+    : `${which} is still uploading. Try again in a moment.`);
   function currentJob() {
     const name = (images.front || images.one || {}).name || 'model';
     if (ui.source === 'four') {
       const views = {};
       for (const k of SLOT_ORDER) if (images[k]) {
-        if (!images[k].path) throw new Error(`The ${k} picture is still uploading. Try again in a moment.`);
+        if (!images[k].path) throw notUploaded(`The ${k} picture`, images[k]);
         views[k] = { url: images[k].url, local: images[k].path, name: images[k].name };
       }
       if (!views.front) throw new Error('Add the front picture first.');
       return Object.keys(views).length > 1 ? { name, views } : { name, images: [views.front] };
     }
     if (!images.one) throw new Error('Add a picture first: click the box or drop one on the 3D view.');
-    if (!images.one.path) throw new Error('The picture is still uploading. Try again in a moment.');
+    if (!images.one.path) throw notUploaded('The picture', images.one);
     return { name, images: [{ url: images.one.url, local: images.one.path, name: images.one.name }] };
   }
   function tripoReady() {
@@ -710,6 +729,7 @@ function studioMain() {
     render();
     try {
       const r = await runJob('motion', { engine: 'kimodo', text, duration, seed, name }, j => { motionJob = { text, step: j.step || '', progress: j.progress || 0 }; render(); });
+      await whenFree();
       if (viewer.modelName !== model) throw new Error(`The motion is saved (${r.result.file}), but the character changed meanwhile. Drop the file on a character to use it.`);
       const res = await loadFromUrl('/inbox/' + encodeURIComponent(r.result.file), r.result.file, 'animation');
       toast(`Made "${r.result.text}" with Kimodo on this PC. Not quite right? Change the words and make another.`);
@@ -1122,7 +1142,7 @@ function studioMain() {
     step: a => { if (!STEPS.some(s => s[0] === a.tab) && a.tab !== 'fx') throw new Error('Tabs: model, rig, animate, fx, export'); act({ type: 'tab', tab: a.tab }); return ok(); },
     toast: a => { toast(String(a.text || '').slice(0, 300)); return ok(); },
     toolbox: a => { if (!setMode(a.mode)) throw new Error('The browser blocked the pop-out window; ask the person to click "Open it" in the 3D window.'); return { mode: tbMode }; },
-    set_image: a => { if (!a.url) throw new Error('Give a path to a picture.'); setImage(a.slot && a.slot !== 'auto' ? a.slot : autoSlot(a.name), { url: a.url, name: a.name, path: a.path }); return ok(); },
+    set_image: a => { if (!a.url) throw new Error('Give a path to a picture.'); placeImage(a.slot && a.slot !== 'auto' ? a.slot : autoSlot(a.name), { url: a.url, name: a.name, path: a.path }); return ok(); },
     generate: a => doGenerate(a.approved === true),
     rig: a => doRig(a.approved === true),
     engine_status: async () => {

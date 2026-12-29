@@ -333,6 +333,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def own_page(self):
+        """Whether the studio's own page is asking. Another website can send a plain GET here too, and one to
+        /api/poll would count as a window and take commands; it can neither add this header nor choose what
+        the browser writes in Sec-Fetch-Site (which lets in a window opened before the page sent the header)."""
+        return self.headers.get("X-Studio") == "1" or self.headers.get("Sec-Fetch-Site") == "same-origin"
+
     def read_body(self):
         n = int(self.headers.get("Content-Length") or 0)
         if n > MAX_BODY:
@@ -392,6 +398,8 @@ class Handler(BaseHTTPRequestHandler):
             if not svg:
                 return self.send_json(404, {"error": "no such picture"})
             return self.send_json(200, {"id": pid, "svg": svg})
+        if path in ("/api/poll", "/api/relay") and not self.own_page():
+            return self.send_json(403, {"error": "only the studio's own page can connect here"})
         if path == "/api/poll":
             return self.poll()
         if path == "/api/relay":
@@ -590,7 +598,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/engine/setup":
                 return self.send_json(200, {"ok": True, **engines.local.start_setup(self.read_json().get("parts") or [])})
             if path == "/api/shutdown":
-                engines.local.stop_comfy()
+                engines.local.shutdown()
                 threading.Timer(0.3, self.server.shutdown).start()
                 return self.send_json(200, {"ok": True, "stopping": True})
             if path == "/api/open-window":
@@ -875,7 +883,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        engines.local.stop_comfy()
+        engines.local.shutdown()
 
 
 if __name__ == "__main__":

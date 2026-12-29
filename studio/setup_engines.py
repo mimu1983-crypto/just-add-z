@@ -26,6 +26,7 @@ import urllib.request
 COMFY_TAG = "v0.47.0"  # the ComfyUI release this studio was tested with
 COMFY_ASSET = "ComfyUI_windows_portable_nvidia.7z"
 COMFY_DIR = "ComfyUI_windows_portable"
+COMFY_MARK = "just-add-z-complete.txt"  # written into the folder once all of it is unpacked
 UA = "just-add-z-setup/1.0"
 
 PARTS = {
@@ -135,6 +136,8 @@ def fetch(name, url, dest, size, sha256):
             os.remove(part)
             have = 0
         set_file(name, state="downloading", done=have, total=size)
+        if size and have == size:
+            break  # all of it is here already (asking for the rest would only give an error): go on to the check
         try:
             headers = {"User-Agent": UA}
             if have:
@@ -173,9 +176,18 @@ def fetch(name, url, dest, size, sha256):
 
 
 # ---------------------------------------------------------------- ComfyUI
+def comfy_ready(root):
+    """Whether ComfyUI is unpacked to the end. The archive is only removed after that, so a folder without the
+    mark whose archive is still there is a half-unpacked one."""
+    base = os.path.join(root, COMFY_DIR)
+    if not os.path.exists(os.path.join(base, "python_embeded", "python.exe")):
+        return False
+    return os.path.exists(os.path.join(base, COMFY_MARK)) or not os.path.exists(os.path.join(root, "downloads", COMFY_ASSET))
+
+
 def comfy_job(root):
     """(name, url, dest, size, sha256) for the ComfyUI portable build, or None if it is there."""
-    if os.path.exists(os.path.join(root, COMFY_DIR, "python_embeded", "python.exe")):
+    if comfy_ready(root):
         set_file(COMFY_ASSET, state="done", done=1, total=1)
         return None
     rel = get_json(f"https://api.github.com/repos/comfyanonymous/ComfyUI/releases/tags/{COMFY_TAG}")
@@ -185,17 +197,45 @@ def comfy_job(root):
     return (COMFY_ASSET, asset["browser_download_url"], os.path.join(root, "downloads", COMFY_ASSET), asset["size"], sha)
 
 
+def move_folder(src, dst):
+    for attempt in range(1, 7):
+        try:
+            return os.rename(src, dst)
+        except PermissionError:  # Windows, while a virus scanner still reads the new files
+            if attempt == 6:
+                raise
+            time.sleep(3)
+
+
 def unpack_comfy(root):
     archive = os.path.join(root, "downloads", COMFY_ASSET)
     target = os.path.join(root, COMFY_DIR)
-    if os.path.exists(os.path.join(target, "python_embeded", "python.exe")):
+    if comfy_ready(root):
         return
     set_file(COMFY_ASSET, state="unpacking")
     say("Unpacking ComfyUI...")
-    r = subprocess.run(["tar", "-xf", archive, "-C", root], capture_output=True, text=True)
-    if r.returncode != 0 or not os.path.exists(os.path.join(target, "python_embeded", "python.exe")):
+    # Into a folder of its own first (a short name: Windows paths have a limit), so a stop halfway leaves nothing that looks finished.
+    tmp = os.path.join(root, "_unpack")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    r = subprocess.run(["tar", "-xf", archive, "-C", tmp], capture_output=True, text=True)
+    fresh = os.path.join(tmp, COMFY_DIR)
+    if r.returncode != 0 or not os.path.exists(os.path.join(fresh, "python_embeded", "python.exe")):
         raise RuntimeError("Could not unpack ComfyUI: " + (r.stderr or r.stdout).strip()[:400])
-    os.remove(archive)
+    with open(os.path.join(fresh, COMFY_MARK), "w", encoding="utf-8") as f:
+        f.write(f"ComfyUI {COMFY_TAG}, unpacked by Just Add Z. Keep this file.\n")
+    if os.path.exists(target):  # the half-unpacked one: moved aside, not deleted, in case something in it is the person's
+        n = 1
+        while os.path.exists(f"{target}-old{n}"):
+            n += 1
+        move_folder(target, f"{target}-old{n}")
+        say(f"The unfinished ComfyUI folder is now {target}-old{n}; you can delete it.")
+    move_folder(fresh, target)
+    shutil.rmtree(tmp, ignore_errors=True)
+    try:
+        os.remove(archive)
+    except OSError:  # held by a virus scanner, say: the mark already tells that ComfyUI is complete
+        pass
     set_file(COMFY_ASSET, state="done")
 
 
@@ -442,27 +482,6 @@ def main():
     status["state"] = "downloading"
     save_status()
 
-    jobs = []
-    need_comfy = any(PARTS[p]["comfy"] for p in parts)
-    cj = comfy_job(root) if need_comfy else None
-    if cj:
-        jobs.append(cj)
-    pages = {}
-    for p in parts:
-        for repo, path, folder in PARTS[p]["files"]:
-            if repo not in pages:
-                pages[repo] = hf_files(repo)
-            size, sha = pages[repo].get(path, (None, None))
-            if size is None:
-                raise SystemExit(f"{repo}/{path} is no longer on its page.")
-            name = os.path.basename(path)
-            dest = os.path.join(root, "models", folder, name)
-            jobs.append((name, f"https://huggingface.co/{repo}/resolve/main/{path}", dest, size, sha))
-    for name, _, _, size, _ in jobs:
-        set_file(name, state="waiting", done=0, total=size)
-    total = sum(j[3] or 0 for j in jobs)
-    say(f"{len(jobs)} files, {total / 1e9:.2f} GB, into {root}")
-
     stop = threading.Event()
 
     def ticker():
@@ -472,6 +491,26 @@ def main():
     t = threading.Thread(target=ticker, daemon=True)
     t.start()
     try:
+        jobs = []
+        need_comfy = any(PARTS[p]["comfy"] for p in parts)
+        cj = comfy_job(root) if need_comfy else None
+        if cj:
+            jobs.append(cj)
+        pages = {}
+        for p in parts:
+            for repo, path, folder in PARTS[p]["files"]:
+                if repo not in pages:
+                    pages[repo] = hf_files(repo)
+                size, sha = pages[repo].get(path, (None, None))
+                if size is None:
+                    raise RuntimeError(f"{repo}/{path} is no longer on its page.")
+                name = os.path.basename(path)
+                dest = os.path.join(root, "models", folder, name)
+                jobs.append((name, f"https://huggingface.co/{repo}/resolve/main/{path}", dest, size, sha))
+        for name, _, _, size, _ in jobs:
+            set_file(name, state="waiting", done=0, total=size)
+        total = sum(j[3] or 0 for j in jobs)
+        say(f"{len(jobs)} files, {total / 1e9:.2f} GB, into {root}")
         with cf.ThreadPoolExecutor(max_workers=max(1, a.workers)) as ex:
             futures = {ex.submit(fetch, *j): j[0] for j in jobs}
             for fu in cf.as_completed(futures):

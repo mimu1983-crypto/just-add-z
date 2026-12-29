@@ -135,6 +135,11 @@ function eulerSequence(quats) {
 }
 const ktime = sec => BigInt(Math.round(sec * KTIME_PER_SEC));
 
+const textureOf = material => {
+  for (const m of [].concat(material || [])) for (const k of ['map', 'normalMap', 'emissiveMap', 'roughnessMap', 'metalnessMap', 'aoMap']) if (m && m[k]) return m[k];
+  return null;
+};
+
 async function textureBytes(tex) {
   const img = tex && (tex.image || (tex.source && tex.source.data));
   if (!img || !img.width || !img.height) return null;
@@ -192,6 +197,7 @@ export async function exportFBX(root, clips = [], { fps = 30, creator = 'Just Ad
     for (const c of o.children) visit(c, id);
   };
   visit(root, 0);
+  const anyTex = meshes.map(m => textureOf(m.material)).find(Boolean) || null; // for a mesh without a picture of its own
 
   const matIds = new Map(), texIds = new Map();
   let texN = 0;
@@ -274,10 +280,13 @@ export async function exportFBX(root, clips = [], { fps = 30, creator = 'Just Ad
       pvi[k] = k % 3 === 2 ? ~v : v;
       normals[k * 3] = nrm.getX(v); normals[k * 3 + 1] = nrm.getY(v); normals[k * 3 + 2] = nrm.getZ(v);
     }
+    // FBX counts V from the bottom of the picture. glTF's pictures (flipY off) count from the top, so V is turned
+    // around for them; a model that came from an FBX or OBJ file (flipY on) has it the FBX way already.
+    const tex = textureOf(mesh.material) || anyTex, turnV = !(tex && tex.flipY);
     let uvs = null;
     if (uv) {
       uvs = new Float64Array(uv.count * 2);
-      for (let i = 0; i < uv.count; i++) { uvs[i * 2] = uv.getX(i); uvs[i * 2 + 1] = 1 - uv.getY(i); }
+      for (let i = 0; i < uv.count; i++) { uvs[i * 2] = uv.getX(i); uvs[i * 2 + 1] = turnV ? 1 - uv.getY(i) : uv.getY(i); }
     }
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const multi = mats.length > 1 && g.groups.length > 0;

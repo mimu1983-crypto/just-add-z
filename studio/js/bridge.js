@@ -42,7 +42,7 @@ export function startBridge({ handlers, getState, onStatus = () => {}, onUpdate 
   async function loop() {
     for (;;) {
       try {
-        const r = await fetch(`/api/poll?client=${client}`, { cache: 'no-store' });
+        const r = await fetch(`/api/poll?client=${client}`, { cache: 'no-store', headers: { 'X-Studio': '1' } });
         status(true);
         checkBuild(r);
         if (r.status === 200) run(await r.json());

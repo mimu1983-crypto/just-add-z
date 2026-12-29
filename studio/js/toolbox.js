@@ -262,8 +262,8 @@ export function mountToolbox(el, { dispatch, files, isWindow = false }) {
 
   function slot(name, label, wide) {
     const img = state.images[name];
-    return `<div class="slot${wide ? ' one' : ''}${img ? ' has' : ''}" data-a="pick-image" data-v="${name}" title="Click or drop a picture"${img ? ` style="background-image:url('${esc(img.url)}')"` : ''}>
-      ${img ? `<span>${esc(label)}</span><button class="mini x" data-a="clear-image" data-v="${name}" title="Remove" aria-label="Remove this picture">${icon('x', 11)}</button>` : `<div>${icon('upload', 18)}<b style="font-weight:500">${esc(label)}</b><small>click or drop</small></div>`}</div>`;
+    return `<div class="slot${wide ? ' one' : ''}${img ? ' has' : ''}" data-a="pick-image" data-v="${name}" title="${img && img.error ? `Not uploaded: ${esc(img.error)}` : 'Click or drop a picture'}"${img ? ` style="background-image:url('${esc(img.url)}')"` : ''}>
+      ${img ? `<span>${esc(label)}${img.error ? ': not uploaded' : ''}</span><button class="mini x" data-a="clear-image" data-v="${name}" title="Remove" aria-label="Remove this picture">${icon('x', 11)}</button>` : `<div>${icon('upload', 18)}<b style="font-weight:500">${esc(label)}</b><small>click or drop</small></div>`}</div>`;
   }
 
   // What picture makes a good model (the same tips as the README's "Questions from users").

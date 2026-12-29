@@ -9,11 +9,13 @@ motion from words. Nothing leaves this PC.
 engines.py starts the jobs; each runner here gets the job dict and a set()
 function for its progress. Python standard library only.
 """
+import contextlib
 import json
 import os
 import random
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -28,6 +30,8 @@ SETTINGS = os.path.join(os.path.abspath(os.environ.get("STUDIO_DATA") or HERE), 
 WORKFLOWS = os.path.join(HERE, "workflows")
 COMFY = os.environ.get("STUDIO_COMFY_URL", "http://127.0.0.1:8188").rstrip("/")
 COMFY_DIR = "ComfyUI_windows_portable"
+COMFY_ASSET = "ComfyUI_windows_portable_nvidia.7z"  # these three as in setup_engines.py
+COMFY_MARK = "just-add-z-complete.txt"
 WIN = os.name == "nt"
 MAC = sys.platform == "darwin"
 SYSTEM = "windows" if WIN else "mac" if MAC else "linux"
@@ -105,6 +109,13 @@ def _comfy_python():
     return _p(COMFY_DIR, "python_embeded", "python.exe")
 
 
+def comfy_installed():
+    """Unpacked to the end. The archive is only removed after that, so a folder next to its archive is a
+    half-unpacked one, unless setup_engines.py left its mark in it."""
+    return os.path.exists(_comfy_python()) and (os.path.exists(_p(COMFY_DIR, COMFY_MARK))
+                                                or not os.path.exists(_p("downloads", COMFY_ASSET)))
+
+
 def _rig_python():
     return _p("SkinTokens", ".venv", "Scripts" if WIN else "bin", "python.exe" if WIN else "python")
 
@@ -134,7 +145,7 @@ def has(key):
         return os.path.exists(_kimodo_python()) and _cached(KIMODO_MODEL, ["config.yaml", "model.safetensors"])
     if key == "llama":
         return _cached(LLAMA_REPO, LLAMA_FILES)
-    return os.path.exists(_comfy_python()) and all(os.path.exists(_p("models", *m.split("/"))) for m in MODELS[key])
+    return comfy_installed() and all(os.path.exists(_p("models", *m.split("/"))) for m in MODELS[key])
 
 
 def setup_progress():
@@ -270,7 +281,7 @@ def status():
         "dir": engines_dir(),
         "parts": SETUP_PARTS,
         "comfy_gb": COMFY_GB,
-        "comfy": {"installed": os.path.exists(_comfy_python()), "running": comfy_running()},
+        "comfy": {"installed": comfy_installed(), "running": comfy_running()},
         **{k: {"installed": has(k), "name": NAMES[k]} for k in ("pixal3d", "trellis", "views", "video", "pictures", "skintokens", "kimodo", "llama")},
         "setup": setup_progress(),
         "gpu": gpu(),
@@ -286,6 +297,9 @@ _comfy = {"proc": None}
 _comfy_lock = threading.Lock()
 _gpu = threading.Lock()  # one job at a time: they share the graphics card
 _last_use = {"t": time.time()}
+_children = set()  # the bone and motion programs running now
+_children_lock = threading.Lock()
+_closing = {"on": False}
 IDLE_STOP = 15 * 60
 
 
@@ -315,7 +329,7 @@ def ensure_comfy(job=None, set_=None):
         if comfy_running():
             return
         py = _comfy_python()
-        if not os.path.exists(py):
+        if not comfy_installed():
             raise LocalError("ComfyUI is not installed yet. Ask Claude in chat to set up the free engines.")
         base = _p(COMFY_DIR)
         logpath = _p("comfyui.log")
@@ -327,10 +341,12 @@ def ensure_comfy(job=None, set_=None):
         flags = 0
         if WIN:
             flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-        log = open(logpath, "ab")
-        _comfy["proc"] = subprocess.Popen(args, cwd=base, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                          creationflags=flags)
-        log.close()
+        with _children_lock:
+            if _closing["on"]:
+                raise LocalError("The studio is closing.")
+            with open(logpath, "ab") as log:
+                _comfy["proc"] = subprocess.Popen(args, cwd=base, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                                  creationflags=flags)
         _last_use["t"] = time.time()
         threading.Thread(target=_idle_watch, daemon=True).start()
         start = time.time()
@@ -380,6 +396,16 @@ def stop_comfy():
         except OSError:
             pass
     _comfy["proc"] = None
+
+
+def shutdown():
+    """The studio is closing: stops every program it started that works on the graphics card. No new one starts after this."""
+    with _children_lock:
+        _closing["on"] = True
+        running = list(_children)
+    for p in running:
+        _kill(p)
+    stop_comfy()
 
 
 def _comfy_call(method, path, body=None, raw=None, ctype=None, timeout=60):
@@ -440,14 +466,18 @@ def comfy_run(job, set_, prompt, step, lo, hi, expect=120, limit=1800):
     if not pid:
         raise LocalError("ComfyUI: " + _explain(r))
     job["comfy_prompt"] = pid
+
+    def drop():  # take it out of the queue, and stop it if it is the one running
+        for path, body in (("/queue", {"delete": [pid]}), ("/interrupt", {"prompt_id": pid})):
+            try:
+                _comfy_call("POST", path, body)
+            except (LocalError, OSError, ValueError):
+                pass
+
     start = time.time()
     while True:
         if job.get("cancel"):
-            try:
-                _comfy_call("POST", "/queue", {"delete": [pid]})
-                _comfy_call("POST", "/interrupt", {"prompt_id": pid})
-            except LocalError:
-                pass
+            drop()
             raise LocalError("Stopped.")
         h = _comfy_call("GET", "/history/" + urllib.parse.quote(pid))
         entry = h.get(pid)
@@ -460,6 +490,7 @@ def comfy_run(job, set_, prompt, step, lo, hi, expect=120, limit=1800):
             return entry.get("outputs") or {}
         el = time.time() - start
         if el > limit:
+            drop()
             raise LocalError(f"{step} took longer than {limit // 60} minutes.")
         frac = 1 - pow(2.71828, -2.3 * el / max(5, expect))  # 90% at the usual time, then creeps; never claims the end
         set_(step=f"{step} ({int(el // 60)}:{int(el % 60):02d})", progress=round(lo + (hi - lo) * frac))
@@ -720,10 +751,7 @@ def rig(job, a, inbox, set_):
     env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
     set_(step="Loading SkinTokens", progress=3)
     logpath = _p("skintokens.log")
-    flags = (subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP) if WIN else 0
-    with open(logpath, "wb") as log:
-        proc = subprocess.Popen(cmd, cwd=st, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
-                                creationflags=flags)
+    with _child(cmd, st, env, logpath) as proc:
         start, step = time.time(), "Loading SkinTokens"
         while proc.poll() is None:
             if job.get("cancel"):
@@ -948,13 +976,34 @@ def name_humanoid(path):
 
 
 def _kill(proc):
+    """Ends a program started by _child, and the programs that one started."""
+    if proc.poll() is not None:
+        return
     try:
         if WIN:
             subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
         else:
-            proc.kill()
+            os.killpg(proc.pid, signal.SIGKILL)  # _child gave it a process group of its own
     except OSError:
         pass
+
+
+@contextlib.contextmanager
+def _child(cmd, cwd, env, logpath):
+    """Runs a job's program with its output in a log. It never outlives the job, nor the studio (see shutdown)."""
+    own = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP} if WIN else {"start_new_session": True}
+    with open(logpath, "wb") as log:
+        with _children_lock:
+            if _closing["on"]:
+                raise LocalError("The studio is closing.")
+            proc = subprocess.Popen(cmd, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env, **own)
+            _children.add(proc)
+        try:
+            yield proc
+        finally:
+            _kill(proc)
+            with _children_lock:
+                _children.discard(proc)
 
 
 def run(fn, job, a, inbox, set_):
@@ -1068,10 +1117,7 @@ def motion(job, a, inbox, set_):
     loading = "Loading Kimodo and Llama 3" + ("" if gpu else " (on the processor: the graphics card is busy)")
     set_(step=loading, progress=4)
     logpath = _p("kimodo.log")
-    flags = (subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP) if WIN else 0
-    with open(logpath, "wb") as log:
-        proc = subprocess.Popen(cmd, cwd=work, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
-                                creationflags=flags)
+    with _child(cmd, work, env, logpath) as proc:
         start = time.time()
         while proc.poll() is None:
             if job.get("cancel"):
